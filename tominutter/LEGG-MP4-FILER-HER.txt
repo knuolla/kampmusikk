@@ -1,1 +1,0 @@
-﻿Legg mp4-filene for denne kategorien i denne mappen, og skriv filnavnene i KONFIG i index.html.
