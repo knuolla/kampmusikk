@@ -29,8 +29,7 @@ const KONFIG = {
   tittel: "Kampmusikk",
 
   brukere: [
-    { brukernavn: "kenneth", passordHash: "b28511ae07a1ee517dcba64a0de7c5e294578e54a9998abc6c5dfed2d82283c0" },
-    { brukernavn: "kampmusikk", passordHash: "508fbee69a93e143c90d6233f2ef2cb0dd58d9690c5a682e022b81262f2a6ec7" },
+    { brukernavn: "admin", passordHash: "4888dfb8c814a0d5c54f44c4275ba376cf23af8bec4420161b2ff8d60b7a6eee" },
     // { brukernavn: "speaker", passordHash: "..." },
   ],
 
@@ -100,7 +99,16 @@ const KONFIG = {
 
   .fliser{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
   @media (min-width:800px){.fliser{grid-template-columns:repeat(4,1fr)}}
-  .flis{position:relative;border:0;border-radius:var(--radius);padding:18px 12px;min-height:130px;
+  .flis-boks{position:relative;display:flex}
+  .flis-boks .flis{flex:1;width:100%}
+  .flis-boks.med-fade .flis{padding-bottom:60px}
+  .flis-boks.med-fade .info{display:none}
+  .flis-fade{position:absolute;left:10px;right:10px;bottom:12px;height:42px;z-index:1;
+    border:2px solid #fff;border-radius:10px;background:rgba(0,0,0,.35);color:#fff;
+    font-weight:800;font-size:.95rem;letter-spacing:.3px}
+  .flis-fade:active{background:rgba(0,0,0,.55)}
+  .flis-fade:disabled{opacity:.7}
+  .flis{position:relative;border:0;border-radius:var(--radius);padding:18px 12px;min-height:150px;
     background:var(--farge);color:#fff;display:flex;flex-direction:column;align-items:center;
     justify-content:center;gap:4px;box-shadow:0 4px 0 rgba(0,0,0,.35);transition:transform .06s}
   .flis:active{transform:translateY(3px);box-shadow:0 1px 0 rgba(0,0,0,.35)}
@@ -515,6 +523,7 @@ function fadeUt() {
     lyd.volume = Math.max(0, start * (1 - i / antall));
     if (i >= antall) stopp();
   }, steg);
+  tegnFliser();
 }
 
 /* ---------- Volum ---------- */
@@ -621,8 +630,11 @@ $("#fadeKnapp").addEventListener("click", fadeUt);
 function tegnFliser() {
   const rot = $("#fliser"); rot.replaceChildren();
   kategorier.forEach((k, i) => {
+    const spillerHer = !!(na && na.katId === k.id);
+    const boks = document.createElement("div");
+    boks.className = "flis-boks" + (spillerHer ? " med-fade" : "");
     const b = document.createElement("button");
-    b.type = "button"; b.className = "flis" + (na && na.katId === k.id ? " spiller-na" : "");
+    b.type = "button"; b.className = "flis" + (spillerHer ? " spiller-na" : "");
     b.style.setProperty("--farge", k.farge);
     const n = (sanger[k.id] || []).length;
     b.innerHTML = `<span class="ikon"></span><span class="navn"></span><span class="info"></span>`;
@@ -631,7 +643,17 @@ function tegnFliser() {
     b.querySelector(".info").textContent = n ? `${n} sang${n === 1 ? "" : "er"} · trykk = tilfeldig` : "ingen sanger";
     b.title = `Tilfeldig ${k.navn}-sang (tast ${i + 1})`;
     b.addEventListener("click", () => { aktivKategori = k.id; tilfeldig(k.id); tegnFaner(); });
-    rot.append(b);
+    boks.append(b);
+    if (spillerHer) {
+      // Fade-knapp på firkanten som spiller nå
+      const f = document.createElement("button");
+      f.type = "button"; f.className = "flis-fade";
+      f.textContent = fadeTimer ? "Fader ut …" : "⤵ Fade ut";
+      f.disabled = !!fadeTimer;
+      f.addEventListener("click", fadeUt);
+      boks.append(f);
+    }
+    rot.append(boks);
   });
 }
 
