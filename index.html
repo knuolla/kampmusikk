@@ -29,8 +29,7 @@ const KONFIG = {
   tittel: "Kampmusikk",
 
   brukere: [
-   { brukernavn: "kenneth", passordHash: "b28511ae07a1ee517dcba64a0de7c5e294578e54a9998abc6c5dfed2d82283c0" },
-   { brukernavn: "kampmusikk", passordHash: "508fbee69a93e143c90d6233f2ef2cb0dd58d9690c5a682e022b81262f2a6ec7" },
+    { brukernavn: "admin", passordHash: "4888dfb8c814a0d5c54f44c4275ba376cf23af8bec4420161b2ff8d60b7a6eee" },
     // { brukernavn: "speaker", passordHash: "..." },
   ],
 
@@ -484,7 +483,8 @@ function spill(sang, katId) {
   if (objektUrl) { URL.revokeObjectURL(objektUrl); objektUrl = null; }
   if (sang.blob) { objektUrl = URL.createObjectURL(sang.blob); lyd.src = objektUrl; }
   else lyd.src = sang.url;
-  try { lyd.volume = volum; } catch {}
+  klargjorWebAudio();          // iPhone: må startes fra et trykk
+  settLydstyrke(volum);
   na = { sang, katId };
   leggTilHistorikk(sang, katId);
   const p = lyd.play();
@@ -503,25 +503,54 @@ function stopp() {
   lyd.pause();
   lyd.removeAttribute("src"); lyd.load();
   if (objektUrl) { URL.revokeObjectURL(objektUrl); objektUrl = null; }
-  try { lyd.volume = volum; } catch {}
+  settLydstyrke(volum);
   na = null;
   oppdaterSpiller(); tegnFliser(); tegnListe();
 }
 
 function stotterVolum() {
-  // iPhone/iPad lar ikke nettsider endre volumet – da stopper vi med en gang
+  // iPhone/iPad lar ikke nettsider endre lyd.volume
   try { const før = lyd.volume; lyd.volume = 0.5; const ok = Math.abs(lyd.volume - 0.5) < 0.01; lyd.volume = før; return ok; }
   catch { return false; }
 }
 
+/* ---------- Lydstyrke: vanlig volum, eller Web Audio på iPhone ---------- */
+// På iPhone/iPad sendes lyden gjennom Web Audio, der vi kan skru den opp og ned (og fade).
+// ?webaudio i adressen tvinger dette på andre enheter også (for testing).
+const AudioKontekst = window.AudioContext || window.webkitAudioContext;
+const brukWebAudio = !!AudioKontekst && (!stotterVolum() || /[?&]webaudio\b/.test(location.search));
+let lydKontekst = null, forsterker = null;
+
+function klargjorWebAudio() {
+  if (!brukWebAudio) return;
+  try {
+    if (!lydKontekst) {
+      // Spill også når telefonen står på lydløs (iOS 17+)
+      try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch {}
+      lydKontekst = new AudioKontekst();
+      forsterker = lydKontekst.createGain();
+      forsterker.gain.value = volum;
+      lydKontekst.createMediaElementSource(lyd).connect(forsterker);
+      forsterker.connect(lydKontekst.destination);
+    }
+    if (lydKontekst.state !== "running") lydKontekst.resume();
+  } catch {}
+}
+function settLydstyrke(v) {
+  if (forsterker) forsterker.gain.value = v;
+  else { try { lyd.volume = v; } catch {} }
+}
+const hentLydstyrke = () => forsterker ? forsterker.gain.value : lyd.volume;
+
 function fadeUt() {
   if (!na || fadeTimer) return;
-  if (!stotterVolum()) { stopp(); return; }
+  if (!kanStyreVolum) { stopp(); return; }
+  klargjorWebAudio();
   const steg = 50, antall = Math.max(1, (KONFIG.fadeSekunder * 1000) / steg);
-  const start = lyd.volume; let i = 0;
+  const start = hentLydstyrke(); let i = 0;
   fadeTimer = setInterval(() => {
     i++;
-    lyd.volume = Math.max(0, start * (1 - i / antall));
+    settLydstyrke(Math.max(0, start * (1 - i / antall)));
     if (i >= antall) stopp();
   }, steg);
   tegnFliser();
@@ -530,22 +559,22 @@ function fadeUt() {
 /* ---------- Volum ---------- */
 let volum = parseFloat(lagring.hent("km_volum"));
 if (!(volum >= 0 && volum <= 1)) volum = 1;
-const kanEndreVolum = stotterVolum();
+const kanStyreVolum = brukWebAudio || stotterVolum();
 
 function settVolum(ny) {
   volum = Math.min(1, Math.max(0, Math.round(ny * 20) / 20));
-  if (!fadeTimer) { try { lyd.volume = volum; } catch {} }
+  if (!fadeTimer) settLydstyrke(volum);
   $("#volum").value = Math.round(volum * 100);
   $("#volumProsent").textContent = Math.round(volum * 100) + " %";
   lagring.sett("km_volum", String(volum), true);
 }
-if (kanEndreVolum) {
+if (kanStyreVolum) {
   settVolum(volum);
   $("#volum").addEventListener("input", e => settVolum(e.target.value / 100));
   $("#volumNed").addEventListener("click", () => settVolum(volum - 0.1));
   $("#volumOpp").addEventListener("click", () => settVolum(volum + 0.1));
 } else {
-  // iPhone/iPad: nettsider kan ikke styre volumet
+  // Svært gamle nettlesere: bruk telefonens volumknapper
   $("#volumRad").hidden = true; $("#volumIos").hidden = false;
 }
 
@@ -740,8 +769,8 @@ document.addEventListener("keydown", e => {
   if (n >= 1 && n <= kategorier.length) { e.preventDefault(); aktivKategori = kategorier[n - 1].id; tilfeldig(aktivKategori); tegnFaner(); }
   else if (e.key === " ") { e.preventDefault(); stopp(); }
   else if (e.key === "f" || e.key === "F") { e.preventDefault(); fadeUt(); }
-  else if (kanEndreVolum && (e.key === "+" || e.key === "ArrowUp")) { e.preventDefault(); settVolum(volum + 0.1); }
-  else if (kanEndreVolum && (e.key === "-" || e.key === "ArrowDown")) { e.preventDefault(); settVolum(volum - 0.1); }
+  else if (kanStyreVolum && (e.key === "+" || e.key === "ArrowUp")) { e.preventDefault(); settVolum(volum + 0.1); }
+  else if (kanStyreVolum && (e.key === "-" || e.key === "ArrowDown")) { e.preventDefault(); settVolum(volum - 0.1); }
 });
 
 /* ---------- Hold skjermen våken under kamp ---------- */
