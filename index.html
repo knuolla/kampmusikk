@@ -30,7 +30,6 @@ const KONFIG = {
 
   brukere: [
     { brukernavn: "admin", passordHash: "4888dfb8c814a0d5c54f44c4275ba376cf23af8bec4420161b2ff8d60b7a6eee" },
-     { brukernavn: "kampmusikk", passordHash: "508fbee69a93e143c90d6233f2ef2cb0dd58d9690c5a682e022b81262f2a6ec7" },
     // { brukernavn: "speaker", passordHash: "..." },
   ],
 
@@ -155,6 +154,7 @@ const KONFIG = {
     background:var(--flate);border:1px solid var(--kant);border-radius:12px;padding:14px}
   .lokale p{margin:0;color:var(--dempet);font-size:.85rem}
   .snarveier{color:var(--dempet);font-size:.8rem;margin-top:18px;text-align:center}
+  .lydmodus{color:var(--dempet);font-size:.72rem;margin:18px 0 0;text-align:center;opacity:.8}
   @media (hover:none){.snarveier{display:none}}
 
   /* ---------- Spiller (bunn) ---------- */
@@ -242,6 +242,7 @@ const KONFIG = {
     </div>
   </details>
 
+  <p class="lydmodus" id="lydmodus"></p>
   <p class="snarveier">Tastatur: <b>1</b> Mål · <b>2</b> Timeout · <b>3</b> 2 min · <b>4</b> Redning · <b>F</b> fade ut · <b>Mellomrom</b> stopp · <b>+ / −</b> volum</p>
 </div>
 
@@ -519,23 +520,43 @@ function stotterVolum() {
 // På iPhone/iPad sendes lyden gjennom Web Audio, der vi kan skru den opp og ned (og fade).
 // ?webaudio i adressen tvinger dette på andre enheter også (for testing).
 const AudioKontekst = window.AudioContext || window.webkitAudioContext;
-const brukWebAudio = !!AudioKontekst && (!stotterVolum() || /[?&]webaudio\b/.test(location.search));
-let lydKontekst = null, forsterker = null;
+// iPhone/iPad gjenkjennes direkte – volum-testen alene er ikke til å stole på der
+const erIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+  (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const brukWebAudio = !!AudioKontekst && (erIOS || !stotterVolum() || /[?&]webaudio\b/.test(location.search));
+let lydKontekst = null, forsterker = null, webAudioFeil = null;
 
 function klargjorWebAudio() {
-  if (!brukWebAudio) return;
+  if (!brukWebAudio || webAudioFeil) return;
   try {
     if (!lydKontekst) {
       // Spill også når telefonen står på lydløs (iOS 17+)
       try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch {}
-      lydKontekst = new AudioKontekst();
-      forsterker = lydKontekst.createGain();
-      forsterker.gain.value = volum;
-      lydKontekst.createMediaElementSource(lyd).connect(forsterker);
-      forsterker.connect(lydKontekst.destination);
+      const ktx = new AudioKontekst();
+      const kilde = ktx.createMediaElementSource(lyd);
+      const g = ktx.createGain();
+      g.gain.value = volum;
+      kilde.connect(g);
+      g.connect(ktx.destination);
+      // Først når alt er koblet opp tar vi det i bruk
+      lydKontekst = ktx; forsterker = g;
+      ktx.onstatechange = visLydmodus;
     }
     if (lydKontekst.state !== "running") lydKontekst.resume();
-  } catch {}
+  } catch (e) {
+    webAudioFeil = (e && (e.name || e.message)) || "ukjent feil";
+  }
+  visLydmodus();
+}
+
+function visLydmodus() {
+  const el = $("#lydmodus"); if (!el) return;
+  let t;
+  if (!brukWebAudio) t = "standard";
+  else if (webAudioFeil) t = "Web Audio feilet (" + webAudioFeil + ")";
+  else if (!lydKontekst) t = "Web Audio (starter ved første sang)";
+  else t = "Web Audio (" + lydKontekst.state + ")";
+  el.textContent = "Lydmodus: " + t + (erIOS ? " · iPhone/iPad" : "");
 }
 function settLydstyrke(v) {
   if (forsterker) forsterker.gain.value = v;
@@ -545,8 +566,9 @@ const hentLydstyrke = () => forsterker ? forsterker.gain.value : lyd.volume;
 
 function fadeUt() {
   if (!na || fadeTimer) return;
-  if (!kanStyreVolum) { stopp(); return; }
   klargjorWebAudio();
+  // Kan ikke styre lyden (eller Web Audio feilet): stopp med en gang i stedet for å vente
+  if (!kanStyreVolum || (brukWebAudio && !forsterker)) { stopp(); return; }
   const steg = 50, antall = Math.max(1, (KONFIG.fadeSekunder * 1000) / steg);
   const start = hentLydstyrke(); let i = 0;
   fadeTimer = setInterval(() => {
@@ -787,6 +809,7 @@ function visApp(navn) {
   $("#login").hidden = true; $("#app").hidden = false; $("#spiller").hidden = false;
   $("#innlogget").textContent = "👤 " + navn;
   holdVaaken();
+  visLydmodus();
   lastSanger();
 }
 
